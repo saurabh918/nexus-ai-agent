@@ -3,6 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import "./App.css";
 
+const API_URL = import.meta.env.VITE_API_URL
+
 function App() {
   const [message, setMessage] = useState("");
 
@@ -50,7 +52,7 @@ function App() {
 
     try {
       const response = await axios.post(
-        "http://localhost:5000/api/chat",
+        `${API_URL}/api/chat`,
         { message: userMessage, sessionId }
       );
 
