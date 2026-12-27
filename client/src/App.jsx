@@ -44,6 +44,7 @@ SyntaxHighlighter.registerLanguage("sql", sql);
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const REQUEST_TIMEOUT = 60000;
+const SCROLL_THRESHOLD = 100;
 
 function createSessionId() {
   return crypto.randomUUID();
@@ -58,7 +59,8 @@ function App() {
   const [error, setError] = useState("");
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
-  const chatEndRef = useRef(null);
+  const messagesContainerRef = useRef(null);
+  const isNearBottomRef = useRef(true);
   const textareaRef = useRef(null);
   const abortControllerRef = useRef(null);
   const failedMessageRef = useRef(null);
@@ -89,10 +91,56 @@ function App() {
     localStorage.setItem("nexus-messages", JSON.stringify(messages));
   }, [messages]);
 
-  // Auto-scroll.
+  // Auto-scroll only when the user is near the bottom.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = messagesContainerRef.current;
+
+    if (!container || !isNearBottomRef.current) return;
+
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: loading ? "auto" : "smooth",
+    });
   }, [messages, loading]);
+
+  // Track whether the user is near the bottom.
+  const handleMessagesScroll = () => {
+    const container = messagesContainerRef.current;
+
+    if (!container) return;
+
+    const distanceFromBottom =
+      container.scrollHeight -
+      container.scrollTop -
+      container.clientHeight;
+
+    isNearBottomRef.current =
+      distanceFromBottom <= SCROLL_THRESHOLD;
+  };
+
+  // Focus the composer after a response finishes.
+  useEffect(() => {
+    if (!loading) {
+      textareaRef.current?.focus();
+    }
+  }, [loading]);
+
+  // Automatically adjust textarea height based on content.
+  useEffect(() => {
+    const textarea = textareaRef.current;
+
+    if (!textarea) return;
+
+    const maxHeight = 140;
+
+    textarea.style.height = "26px";
+
+    const newHeight = Math.min(textarea.scrollHeight, maxHeight);
+
+    textarea.style.height = `${newHeight}px`;
+    textarea.style.overflowY =
+      textarea.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [message]);
 
   // Monitor internet connection.
   useEffect(() => {
@@ -128,7 +176,6 @@ function App() {
   };
 
   const markdownComponents = {
-    // Open Markdown links in a new tab.
     a({ href, children, ...props }) {
       return (
         <a
@@ -202,7 +249,7 @@ function App() {
     },
   };
 
-  const sendMessage = async (text = message) => {
+  const sendMessage = async (text = message, isRetry = false) => {
     const userText = text.trim();
 
     if (!userText || loading) return;
@@ -213,31 +260,28 @@ function App() {
       return;
     }
 
+    // Sending a new message should resume auto-scroll.
+    isNearBottomRef.current = true;
+
     setError("");
     setMessage("");
     setLoading(true);
     setStatus("Connecting to NEXUS...");
 
-    // Remove a previously failed message before sending a new prompt.
-    if (failedMessageRef.current) {
-      setMessages((prev) => {
-        const index = prev.findLastIndex(
-          (item) =>
-            item.role === "user" &&
-            item.text === failedMessageRef.current
-        );
-
-        return index === -1 ? prev : prev.slice(0, index);
-      });
-
+    if (!isRetry) {
       failedMessageRef.current = null;
-    }
 
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", text: userText },
-      { role: "assistant", text: "", loading: true },
-    ]);
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text: userText },
+        { role: "assistant", text: "", loading: true },
+      ]);
+    } else {
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", text: "", loading: true },
+      ]);
+    }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -364,26 +408,25 @@ function App() {
         errorMessage =
           "Connection lost. Please check your internet and try again.";
       } else if (timedOut) {
-        errorMessage =
-          "Request timed out. Please try again.";
+        errorMessage = "Request timed out. Please try again.";
       } else if (err.name === "AbortError") {
-        errorMessage =
-          "Request was interrupted. Please try again.";
+        errorMessage = "Request was interrupted. Please try again.";
       } else {
         errorMessage = err.message || "Something went wrong.";
       }
 
       setError(errorMessage);
-
       failedMessageRef.current = userText;
 
-      // Remove incomplete user and assistant messages.
+      // Remove only the incomplete assistant response.
       setMessages((prev) => {
-        const index = prev.findLastIndex(
-          (item) => item.role === "user" && item.text === userText
-        );
+        const updated = [...prev];
 
-        return index === -1 ? prev : prev.slice(0, index);
+        if (updated[updated.length - 1]?.role === "assistant") {
+          updated.pop();
+        }
+
+        return updated;
       });
     } finally {
       clearTimeout(timeoutId);
@@ -414,6 +457,7 @@ function App() {
     setMessages([]);
     localStorage.removeItem("nexus-messages");
 
+    isNearBottomRef.current = true;
     failedMessageRef.current = null;
     setError("");
   };
@@ -424,7 +468,7 @@ function App() {
     const failedMessage = failedMessageRef.current;
 
     if (failedMessage) {
-      sendMessage(failedMessage);
+      sendMessage(failedMessage, true);
     }
   };
 
@@ -451,7 +495,11 @@ function App() {
           </div>
         </div>
 
-        <button className="new-chat" onClick={newChat} disabled={loading}>
+        <button
+          className="new-chat"
+          onClick={newChat}
+          disabled={loading}
+        >
           + New Chat
         </button>
 
@@ -468,13 +516,21 @@ function App() {
             <p>General Assistant · Developer Assistant · Smart Tools</p>
           </div>
 
-          <button className="new-chat mobile-new" onClick={newChat} disabled={loading}>
+          <button
+            className="new-chat mobile-new"
+            onClick={newChat}
+            disabled={loading}
+          >
             + New Chat
           </button>
         </header>
 
         <section className="chat-area">
-          <div className="messages">
+          <div
+            className="messages"
+            ref={messagesContainerRef}
+            onScroll={handleMessagesScroll}
+          >
             {!isOnline && (
               <div className="error-box">
                 <span>
@@ -544,12 +600,19 @@ function App() {
               <div className="status">{status}</div>
             )}
 
-            <div ref={chatEndRef} />
           </div>
 
           {error && (
             <div className="error-box">
-              <span>{error}</span>
+              <div className="error-content">
+                <span>{error}</span>
+
+                {failedMessageRef.current && (
+                  <span className="error-question">
+                    Failed question: {failedMessageRef.current}
+                  </span>
+                )}
+              </div>
 
               <button
                 onClick={retryLastMessage}
