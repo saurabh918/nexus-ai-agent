@@ -1,63 +1,186 @@
+
+import "dotenv/config";
 import cors from "cors";
 import express from "express";
-import dotenv from "dotenv";
+
 import { runAgent } from "./agents/orchestrator.js";
+
 import {
   getConversation,
   saveConversation,
+  clearConversation,
 } from "./memory/conversationStore.js";
 
-dotenv.config();
+import {
+  getUserMemory,
+  updateUserMemory,
+  clearUserMemory,
+} from "./memory/userMemory.js";
 
 const app = express();
+
+app.disable("x-powered-by");
+
+const PORT = process.env.PORT || 5000;
 
 const allowedOrigins = [
   "http://localhost:5173",
   "https://nexus-ai-agent-mauve.vercel.app",
 ];
 
-app.use(cors({
-  origin: allowedOrigins,
-}));
+app.use(
+  cors({
+    origin: allowedOrigins,
+  })
+);
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (req, res) => {
-  res.send("NEXUS AI Agent is Running!");
+  res.status(200).json({
+    success: true,
+    message: "NEXUS AI Agent is Running!",
+  });
 });
 
 app.post("/api/chat", async (req, res) => {
-  try {
-    const { message, sessionId } = req.body;
+  const { message, sessionId } = req.body || {};
 
-    if (!message || !sessionId) {
-      return res.status(400).json({
-        success: false,
-        message: "Message and sessionId are required",
-      });
+  if (
+    typeof message !== "string" ||
+    !message.trim() ||
+    typeof sessionId !== "string" ||
+    !sessionId.trim()
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Valid message and sessionId are required.",
+    });
+  }
+
+  if (message.length > 10000) {
+    return res.status(413).json({
+      success: false,
+      message: "Message is too long. Maximum 10000 characters.",
+    });
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+
+  res.flushHeaders?.();
+
+  let disconnected = false;
+
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      disconnected = true;
     }
+  });
+
+  const sendEvent = (data) => {
+    if (!disconnected && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    }
+  };
+
+  try {
+    const cleanMessage = message.trim();
 
     const history = getConversation(sessionId);
 
-    const result = await runAgent(message, history);
+    const userMemory = updateUserMemory(
+      sessionId,
+      cleanMessage
+    );
 
-    saveConversation(sessionId, result.history);
+    const result = await runAgent(
+      cleanMessage,
+      history,
+      (token) => {
+        sendEvent({
+          type: "token",
+          text: token,
+        });
+      },
+      (status) => {
+        sendEvent({
+          type: "status",
+          message: status,
+        });
+      },
+      userMemory
+    );
 
-    res.json({
-      success: true,
-      reply: result.reply,
-    });
+    if (!disconnected && !res.writableEnded) {
+      saveConversation(sessionId, result.history);
+      sendEvent({ type: "done" });
+    }
   } catch (error) {
-    console.error("Agent Error:", error);
+    console.error("Chat API Error:", error);
 
-    res.status(500).json({
-      success: false,
-      message: "Something went wrong",
+    sendEvent({
+      type: "error",
+      message: "NEXUS could not complete your request. Please try again.",
     });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 
-const PORT = process.env.PORT || 5000;
+app.delete("/api/chat/:sessionId", (req, res) => {
+  const { sessionId } = req.params;
+
+  if (!sessionId) {
+    return res.status(400).json({
+      success: false,
+      message: "Session ID is required.",
+    });
+  }
+
+  clearConversation(sessionId);
+  clearUserMemory(sessionId);
+
+  res.status(200).json({
+    success: true,
+    message: "Conversation and user memory cleared.",
+  });
+});
+
+app.use((error, req, res, next) => {
+  console.error("Server Error:", error);
+
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  if (error.type === "entity.too.large") {
+    return res.status(413).json({
+      success: false,
+      message: "Request body is too large.",
+    });
+  }
+
+  if (
+    error instanceof SyntaxError &&
+    error.status === 400 &&
+    "body" in error
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid JSON request body.",
+    });
+  }
+
+  res.status(error.status || 500).json({
+    success: false,
+    message: "Something went wrong. Please try again.",
+  });
+});
 
 app.listen(PORT, () => {
   console.log(`NEXUS Server running on port ${PORT}`);
