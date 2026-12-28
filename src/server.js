@@ -28,6 +28,12 @@ const allowedOrigins = [
   "https://nexus-ai-agent-mauve.vercel.app",
 ];
 
+const isValidSessionId = (sessionId) => {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    sessionId
+  );
+};
+
 app.use(
   cors({
     origin: allowedOrigins,
@@ -50,11 +56,11 @@ app.post("/api/chat", async (req, res) => {
     typeof message !== "string" ||
     !message.trim() ||
     typeof sessionId !== "string" ||
-    !sessionId.trim()
+    !isValidSessionId(sessionId)
   ) {
     return res.status(400).json({
       success: false,
-      message: "Valid message and sessionId are required.",
+      message: "Valid message and UUID sessionId are required.",
     });
   }
 
@@ -135,10 +141,10 @@ app.post("/api/chat", async (req, res) => {
 app.delete("/api/chat/:sessionId", (req, res) => {
   const { sessionId } = req.params;
 
-  if (!sessionId) {
+  if (!isValidSessionId(sessionId)) {
     return res.status(400).json({
       success: false,
-      message: "Session ID is required.",
+      message: "Valid UUID sessionId is required.",
     });
   }
 

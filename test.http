@@ -1,4 +1,3 @@
-
 ### 1. Health Check
 GET http://localhost:5000/
 
@@ -8,7 +7,7 @@ Content-Type: application/json
 
 {
   "message": "What is 25 + 25?",
-  "sessionId": "test-session-001"
+  "sessionId": "550e8400-e29b-41d4-a716-446655440000"
 }
 
 ### 3. Chat - Missing Message
@@ -16,7 +15,7 @@ POST http://localhost:5000/api/chat
 Content-Type: application/json
 
 {
-  "sessionId": "test-session-002"
+  "sessionId": "550e8400-e29b-41d4-a716-446655440000"
 }
 
 ### 4. Chat - Missing Session ID
@@ -33,8 +32,20 @@ Content-Type: application/json
 
 {
   "message": "   ",
-  "sessionId": "test-session-003"
+  "sessionId": "550e8400-e29b-41d4-a716-446655440000"
 }
 
-### 6. Clear Conversation
+### 6. Chat - Invalid UUID
+POST http://localhost:5000/api/chat
+Content-Type: application/json
+
+{
+  "message": "Hello",
+  "sessionId": "test-session-001"
+}
+
+### 7. Clear Conversation - Valid UUID
+DELETE http://localhost:5000/api/chat/550e8400-e29b-41d4-a716-446655440000
+
+### 8. Clear Conversation - Invalid UUID
 DELETE http://localhost:5000/api/chat/test-session-001

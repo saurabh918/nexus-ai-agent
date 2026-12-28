@@ -1,5 +1,5 @@
-
 import "dotenv/config";
+import { isIP } from "node:net";
 
 const OFFICIAL_DOMAINS = {
   openai: ["openai.com"],
@@ -57,6 +57,32 @@ function buildSearchQuery(query) {
   return query;
 }
 
+function isSafePublicHostname(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+
+  // Reject IP literals. This avoids direct requests to loopback, private,
+  // link-local, and other special-purpose IP ranges.
+  if (isIP(host) !== 0) {
+    return false;
+  }
+
+  const blockedHostnames = [
+    "localhost",
+    "localhost.localdomain",
+    "local",
+    "internal",
+    "lan",
+    "home",
+    "test",
+    "invalid",
+    "example",
+  ];
+
+  return !blockedHostnames.some(
+    (blocked) => host === blocked || host.endsWith(`.${blocked}`)
+  );
+}
+
 function isValidHttpUrl(value) {
   try {
     const url = new URL(value);
@@ -64,7 +90,8 @@ function isValidHttpUrl(value) {
     return (
       (url.protocol === "https:" || url.protocol === "http:") &&
       !url.username &&
-      !url.password
+      !url.password &&
+      isSafePublicHostname(url.hostname)
     );
   } catch {
     return false;
@@ -342,6 +369,40 @@ function isAllowedOfficialRedirect(
   }
 }
 
+async function readHtmlWithLimit(response, maxBytes = 2 * 1024 * 1024) {
+  if (!response.body) {
+    throw new Error("The source page returned an unreadable response.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let html = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error("The source page is too large to verify.");
+      }
+
+      html += decoder.decode(value, { stream: true });
+    }
+
+    return html + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function fetchOfficialPage(initialUrl, allowedDomains) {
   let currentUrl = initialUrl;
 
@@ -361,10 +422,8 @@ async function fetchOfficialPage(initialUrl, allowedDomains) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
 
-    let response;
-
     try {
-      response = await fetch(currentUrl, {
+      const response = await fetch(currentUrl, {
         method: "GET",
         headers: {
           "User-Agent": "Mozilla/5.0 NEXUS-Source-Verification/1.0",
@@ -373,82 +432,87 @@ async function fetchOfficialPage(initialUrl, allowedDomains) {
         redirect: "manual",
         signal: controller.signal,
       });
+
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get("location");
+
+        if (!location || attempt === 3) {
+          throw new Error("Too many or invalid redirects.");
+        }
+
+        const nextUrl = new URL(location, currentUrl).toString();
+
+        if (!isValidHttpUrl(nextUrl)) {
+          throw new Error("Redirect target is an invalid or unsafe URL.");
+        }
+
+        if (
+          !isAllowedOfficialRedirect(
+            currentUrl,
+            nextUrl,
+            initialUrl,
+            allowedDomains
+          )
+        ) {
+          throw new Error(
+            `Redirected outside the official domain. Target: ${nextUrl}`
+          );
+        }
+
+        const nextHost = new URL(nextUrl).hostname.toLowerCase();
+
+        if (!isOfficialDomain(nextUrl, verificationDomains)) {
+          const redirectDomain = Object.values(
+            OFFICIAL_REDIRECT_DOMAINS
+          )
+            .flat()
+            .find((domain) => isHostWithinDomain(nextHost, domain));
+
+          if (redirectDomain) {
+            verificationDomains.push(redirectDomain);
+          }
+        }
+
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Official page returned ${response.status}.`);
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+
+      if (!contentType.includes("text/html")) {
+        throw new Error("The source is not an HTML article page.");
+      }
+
+      const contentLength = Number(response.headers.get("content-length") || 0);
+
+      if (contentLength > 2 * 1024 * 1024) {
+        throw new Error("The source page is too large to verify.");
+      }
+
+      const html = await readHtmlWithLimit(response);
+
+      if (!html) {
+        throw new Error("The official page returned empty content.");
+      }
+
+      const metadata = extractPageMetadata(html);
+
+      if (!metadata.title || !metadata.content) {
+        throw new Error("Could not extract article title or content.");
+      }
+
+      return {
+        url: currentUrl,
+        ...metadata,
+        verified: true,
+      };
     } finally {
       clearTimeout(timeout);
     }
-
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get("location");
-
-      if (!location || attempt === 3) {
-        throw new Error("Too many or invalid redirects.");
-      }
-
-      const nextUrl = new URL(location, currentUrl).toString();
-
-      if (!isValidHttpUrl(nextUrl)) {
-        throw new Error("Redirect target is an invalid URL.");
-      }
-
-      if (
-        !isAllowedOfficialRedirect(
-          currentUrl,
-          nextUrl,
-          initialUrl,
-          allowedDomains
-        )
-      ) {
-        throw new Error(
-          `Redirected outside the official domain. Target: ${nextUrl}`
-        );
-      }
-
-      const nextHost = new URL(nextUrl).hostname.toLowerCase();
-
-      if (!isOfficialDomain(nextUrl, verificationDomains)) {
-        const redirectDomain = Object.values(
-          OFFICIAL_REDIRECT_DOMAINS
-        )
-          .flat()
-          .find((domain) => isHostWithinDomain(nextHost, domain));
-
-        if (redirectDomain) {
-          verificationDomains.push(redirectDomain);
-        }
-      }
-
-      currentUrl = nextUrl;
-
-      continue;
-    }
-
-    if (!response.ok) {
-      throw new Error(`Official page returned ${response.status}.`);
-    }
-
-    const contentType = response.headers.get("content-type") || "";
-
-    if (!contentType.includes("text/html")) {
-      throw new Error("The source is not an HTML article page.");
-    }
-
-    const html = await response.text();
-
-    if (!html) {
-      throw new Error("The official page returned empty content.");
-    }
-
-    const metadata = extractPageMetadata(html);
-
-    if (!metadata.title || !metadata.content) {
-      throw new Error("Could not extract article title or content.");
-    }
-
-    return {
-      url: currentUrl,
-      ...metadata,
-      verified: true,
-    };
   }
 
   throw new Error("Unable to verify the official page.");
