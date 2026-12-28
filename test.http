@@ -1,85 +1,40 @@
-### Normal Chat Test
+
+### 1. Health Check
+GET http://localhost:5000/
+
+### 2. Chat - Valid Request
 POST http://localhost:5000/api/chat
 Content-Type: application/json
 
 {
-  "message": "Hello NEXUS, introduce yourself."
+  "message": "What is 25 + 25?",
+  "sessionId": "test-session-001"
 }
 
-### Calculator Test
+### 3. Chat - Missing Message
 POST http://localhost:5000/api/chat
 Content-Type: application/json
 
 {
-  "message": "Calculate 250 multiplied by 48"
+  "sessionId": "test-session-002"
 }
 
-### Date Time Test
+### 4. Chat - Missing Session ID
 POST http://localhost:5000/api/chat
 Content-Type: application/json
 
 {
-  "message": "What is today's date and time?"
+  "message": "Hello"
 }
 
-### Multiple Tool Test
+### 5. Chat - Empty Message
 POST http://localhost:5000/api/chat
 Content-Type: application/json
 
 {
-  "message": "Calculate 250 multiplied by 48 and also tell me today's date and time."
+  "message": "   ",
+  "sessionId": "test-session-003"
 }
 
-
-### Memory Test - First Message
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "user-1",
-  "message": "My name is Rahul."
-}
-
-### Memory Test - Second Message
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "user-1",
-  "message": "What is my name?"
-}
-
-### Different Session Test
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "user-2",
-  "message": "What is my name?"
-}
-
-###
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "isolation-test-1",
-  "message": "My secret project name is NEXUS."
-}
-
-###
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "isolation-test-2",
-  "message": "What is my project name?"
-}
-
-### Missing Message Test
-POST http://localhost:5000/api/chat
-Content-Type: application/json
-
-{
-  "sessionId": "error-test-1"
-}
+### 6. Clear Conversation
+DELETE http://localhost:5000/api/chat/test-session-001

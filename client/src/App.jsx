@@ -50,41 +50,42 @@ function createSessionId() {
   return crypto.randomUUID();
 }
 
+function getSavedMessages() {
+  const saved = localStorage.getItem("nexus-messages");
+
+  if (!saved) return [];
+
+  try {
+    return JSON.parse(saved);
+  } catch {
+    localStorage.removeItem("nexus-messages");
+    return [];
+  }
+}
+
+function getSavedSession() {
+  return localStorage.getItem("nexus-session") || createSessionId();
+}
+
 function App() {
-  const [sessionId, setSessionId] = useState(createSessionId);
+  const [sessionId, setSessionId] = useState(getSavedSession);
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(getSavedMessages);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [failedMessage, setFailedMessage] = useState(null);
 
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const textareaRef = useRef(null);
   const abortControllerRef = useRef(null);
-  const failedMessageRef = useRef(null);
 
-  // Restore saved conversation.
+  // Save session ID.
   useEffect(() => {
-    const saved = localStorage.getItem("nexus-messages");
-
-    if (saved) {
-      try {
-        setMessages(JSON.parse(saved));
-      } catch {
-        localStorage.removeItem("nexus-messages");
-      }
-    }
-
-    const savedSession = localStorage.getItem("nexus-session");
-
-    if (savedSession) {
-      setSessionId(savedSession);
-    } else {
-      localStorage.setItem("nexus-session", sessionId);
-    }
-  }, []);
+    localStorage.setItem("nexus-session", sessionId);
+  }, [sessionId]);
 
   // Save messages.
   useEffect(() => {
@@ -269,7 +270,7 @@ function App() {
     setStatus("Connecting to NEXUS...");
 
     if (!isRetry) {
-      failedMessageRef.current = null;
+      setFailedMessage(null);
 
       setMessages((prev) => [
         ...prev,
@@ -393,7 +394,7 @@ function App() {
         throw new Error("Connection interrupted. Please try again.");
       }
 
-      failedMessageRef.current = null;
+      setFailedMessage(null);
 
       setMessages((prev) =>
         prev.map((item) => ({
@@ -416,7 +417,7 @@ function App() {
       }
 
       setError(errorMessage);
-      failedMessageRef.current = userText;
+      setFailedMessage(userText);
 
       // Remove only the incomplete assistant response.
       setMessages((prev) => {
@@ -458,14 +459,12 @@ function App() {
     localStorage.removeItem("nexus-messages");
 
     isNearBottomRef.current = true;
-    failedMessageRef.current = null;
+    setFailedMessage(null);
     setError("");
   };
 
   const retryLastMessage = () => {
     if (loading) return;
-
-    const failedMessage = failedMessageRef.current;
 
     if (failedMessage) {
       sendMessage(failedMessage, true);
@@ -599,7 +598,6 @@ function App() {
             {loading && status && (
               <div className="status">{status}</div>
             )}
-
           </div>
 
           {error && (
@@ -607,16 +605,16 @@ function App() {
               <div className="error-content">
                 <span>{error}</span>
 
-                {failedMessageRef.current && (
+                {failedMessage && (
                   <span className="error-question">
-                    Failed question: {failedMessageRef.current}
+                    Failed question: {failedMessage}
                   </span>
                 )}
               </div>
 
               <button
                 onClick={retryLastMessage}
-                disabled={loading || !isOnline || !failedMessageRef.current}
+                disabled={loading || !isOnline || !failedMessage}
               >
                 Retry
               </button>
