@@ -12,6 +12,8 @@ const OFFICIAL_REDIRECT_DOMAINS = {
   "deepmind.google": ["blog.google"],
 };
 
+const VERIFICATION_CONCURRENCY = 3;
+
 function getAllowedDomains(query, requestedDomains = []) {
   const text = query.toLowerCase();
   const detectedDomains = [];
@@ -453,6 +455,8 @@ async function fetchOfficialPage(initialUrl, allowedDomains) {
 }
 
 export async function webSearch(query, requestedDomains = []) {
+  const webSearchStartedAt = performance.now();
+
   if (!process.env.TAVILY_API_KEY) {
     throw new Error("Tavily API key is missing.");
   }
@@ -467,6 +471,10 @@ export async function webSearch(query, requestedDomains = []) {
   );
 
   const searchQuery = buildSearchQuery(query);
+
+  const tavilyStartedAt = performance.now();
+
+  console.info("[Performance] Tavily search started");
 
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
@@ -497,6 +505,10 @@ export async function webSearch(query, requestedDomains = []) {
 
   const data = await response.json();
 
+  console.info(
+    `[Performance] Tavily search + response parsing: ${(performance.now() - tavilyStartedAt).toFixed(0)} ms`
+  );
+
   const searchResults = (data.results || [])
     .filter((item) => isValidHttpUrl(item.url))
     .filter((item) => {
@@ -510,46 +522,81 @@ export async function webSearch(query, requestedDomains = []) {
       return isDirectArticleUrl(item.url);
     });
 
-  const verifiedResults = [];
+  const verifiedResults = new Array(searchResults.length);
+  let nextIndex = 0;
 
-  for (const item of searchResults) {
-    try {
-      const page = await fetchOfficialPage(
-        item.url,
-        allowedDomains.length > 0
-          ? allowedDomains
-          : [new URL(item.url).hostname]
-      );
+  async function verifyNextSource() {
+    while (true) {
+      const index = nextIndex++;
 
-      verifiedResults.push({
-        search_title: item.title || null,
-        search_snippet: item.content || "",
-        search_published_date: item.published_date || null,
-        url: page.url,
-        exact_title: page.title,
-        publication_date: page.published_date,
-        modified_date: page.modified_date,
-        description: page.description,
-        article_content: page.content,
-        source_type: getSourceType(page.url),
-        source_verified: page.verified,
-      });
-    } catch (error) {
-      console.warn(
-        `Source verification failed for ${item.url}:`,
-        error.message
-      );
+      if (index >= searchResults.length) {
+        return;
+      }
+
+      const item = searchResults[index];
+      const verificationStartedAt = performance.now();
+
+      try {
+        const page = await fetchOfficialPage(
+          item.url,
+          allowedDomains.length > 0
+            ? allowedDomains
+            : [new URL(item.url).hostname]
+        );
+
+        console.info(
+          `[Performance] Source verification ${index + 1}/${searchResults.length}: ${(performance.now() - verificationStartedAt).toFixed(0)} ms (success)`
+        );
+
+        verifiedResults[index] = {
+          search_title: item.title || null,
+          search_snippet: item.content || "",
+          search_published_date: item.published_date || null,
+          url: page.url,
+          exact_title: page.title,
+          publication_date: page.published_date,
+          modified_date: page.modified_date,
+          description: page.description,
+          article_content: page.content,
+          source_type: getSourceType(page.url),
+          source_verified: page.verified,
+        };
+      } catch (error) {
+        console.info(
+          `[Performance] Source verification ${index + 1}/${searchResults.length}: ${(performance.now() - verificationStartedAt).toFixed(0)} ms (failed)`
+        );
+
+        console.warn(
+          `Source verification failed for ${item.url}:`,
+          error.message
+        );
+      }
     }
   }
+
+  const workerCount = Math.min(
+    VERIFICATION_CONCURRENCY,
+    searchResults.length
+  );
+
+  await Promise.all(
+    Array.from({ length: workerCount }, () => verifyNextSource())
+  );
+
+  const results = verifiedResults.filter(Boolean);
+
+  console.info(
+    `[Performance] Web search total: ${(performance.now() - webSearchStartedAt).toFixed(0)} ms | candidates: ${searchResults.length} | verified: ${results.length}`
+  );
 
   return {
     query: data.query || searchQuery,
     allowed_domains: allowedDomains,
     total_search_results: searchResults.length,
-    total_verified_results: verifiedResults.length,
-    results: verifiedResults,
+    total_verified_results: results.length,
+    results,
     message:
-      verifiedResults.length === 0
+      results.length === 0
         ? "No official article pages could be verified."
         : null,
   };

@@ -241,6 +241,9 @@ export async function runAgent(
   onStatus = () => {},
   userMemory = {}
 ) {
+  const agentStartedAt = performance.now();
+  let firstTokenLogged = false;
+
   const contents = [
     ...previousHistory,
     {
@@ -254,10 +257,14 @@ export async function runAgent(
 
   try {
     for (let round = 0; round < 5; round++) {
+      const roundStartedAt = performance.now();
+
       onStatus("Understanding your request...");
 
       let rawReply = "";
       const modelParts = [];
+
+      const geminiStartedAt = performance.now();
 
       const stream = await ai.models.generateContentStream({
         model: MODEL,
@@ -275,6 +282,14 @@ export async function runAgent(
         if (chunkText) {
           rawReply += chunkText;
 
+          if (!firstTokenLogged) {
+            firstTokenLogged = true;
+
+            console.info(
+              `[Performance] Gemini first token: ${(performance.now() - agentStartedAt).toFixed(0)} ms from agent start`
+            );
+          }
+
           // Send response chunks to the frontend.
           onToken(chunkText);
         }
@@ -284,6 +299,10 @@ export async function runAgent(
 
         modelParts.push(...parts);
       }
+
+      console.info(
+        `[Performance] Gemini round ${round + 1}: ${(performance.now() - geminiStartedAt).toFixed(0)} ms`
+      );
 
       const functionCalls = modelParts
         .filter((part) => part.functionCall)
@@ -295,6 +314,10 @@ export async function runAgent(
         }
 
         const reply = sanitizeReply(rawReply, verifiedUrls);
+
+        console.info(
+          `[Performance] Agent round ${round + 1} completed: ${(performance.now() - roundStartedAt).toFixed(0)} ms`
+        );
 
         contents.push({
           role: "model",
@@ -328,8 +351,14 @@ export async function runAgent(
 
         onStatus(`Using ${toolName}...`);
 
+        const toolStartedAt = performance.now();
+
         try {
           const result = await executeTool(toolName, args);
+
+          console.info(
+            `[Performance] Tool ${toolName}: ${(performance.now() - toolStartedAt).toFixed(0)} ms`
+          );
 
           if (toolName === "webSearch") {
             for (const item of result.results || []) {
@@ -362,6 +391,10 @@ export async function runAgent(
             },
           });
         } catch (error) {
+          console.info(
+            `[Performance] Tool ${toolName} failed after ${(performance.now() - toolStartedAt).toFixed(0)} ms`
+          );
+
           console.error(`Tool Error (${toolName}):`, error);
 
           functionResponseParts.push({
@@ -386,5 +419,9 @@ export async function runAgent(
   } catch (error) {
     console.error("Agent Error:", error);
     throw error;
+  } finally {
+    console.info(
+      `[Performance] Total agent time: ${(performance.now() - agentStartedAt).toFixed(0)} ms`
+    );
   }
 }
