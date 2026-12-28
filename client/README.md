@@ -1,16 +1,88 @@
-# React + Vite
+# NEXUS – Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This directory contains the frontend application of NEXUS, an experimental multi-purpose AI agent.
 
-Currently, two official plugins are available:
+The frontend is built using React and Vite and communicates with the Express backend through Axios.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Tech Stack
 
-## React Compiler
+- React 19
+- Vite
+- Axios
+- React Markdown
+- Remark GFM
+- React Syntax Highlighter
+- CSS
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Features
 
-## Expanding the ESLint configuration
+- Conversational AI chat interface
+- Markdown response rendering
+- Code syntax highlighting
+- Responsive chat UI
+- Backend API integration
+- Conversation interface with message history
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Installation
+
+From the project root:
+
+```bash
+cd client
+npm install
+```
+
+## Environment Variables
+
+Create a `.env` file inside the `client` directory:
+
+```env
+VITE_API_URL=http://localhost:5000
+```
+
+For production, replace the local URL with the deployed backend URL.
+
+## Development
+
+Start the frontend development server:
+
+```bash
+npm run dev
+```
+
+Vite will display the local development URL in the terminal.
+
+## Available Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Starts development server |
+| `npm run build` | Creates production build |
+| `npm run preview` | Previews production build |
+| `npm run lint` | Runs ESLint |
+
+## Production Build
+
+```bash
+npm run build
+```
+
+The production files are generated inside the `dist` directory.
+
+## Backend Connection
+
+The frontend communicates with the NEXUS Express backend.
+
+Configure the backend base URL using:
+
+```env
+VITE_API_URL=http://localhost:5000
+```
+
+Make sure the backend server is running before testing API functionality.
+
+## Notes
+
+- This application is part of the NEXUS full-stack AI agent project.
+- Backend configuration is maintained in the root directory.
+- Do not expose secret API keys in frontend environment variables.
