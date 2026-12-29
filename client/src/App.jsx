@@ -76,23 +76,21 @@ function App() {
   const [error, setError] = useState("");
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [failedMessage, setFailedMessage] = useState(null);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const messagesContainerRef = useRef(null);
   const isNearBottomRef = useRef(true);
   const textareaRef = useRef(null);
   const abortControllerRef = useRef(null);
 
-  // Save session ID.
   useEffect(() => {
     localStorage.setItem("nexus-session", sessionId);
   }, [sessionId]);
 
-  // Save messages.
   useEffect(() => {
     localStorage.setItem("nexus-messages", JSON.stringify(messages));
   }, [messages]);
 
-  // Auto-scroll only when the user is near the bottom.
   useEffect(() => {
     const container = messagesContainerRef.current;
 
@@ -104,7 +102,6 @@ function App() {
     });
   }, [messages, loading]);
 
-  // Track whether the user is near the bottom.
   const handleMessagesScroll = () => {
     const container = messagesContainerRef.current;
 
@@ -119,14 +116,12 @@ function App() {
       distanceFromBottom <= SCROLL_THRESHOLD;
   };
 
-  // Focus the composer after a response finishes.
   useEffect(() => {
     if (!loading) {
       textareaRef.current?.focus();
     }
   }, [loading]);
 
-  // Automatically adjust textarea height based on content.
   useEffect(() => {
     const textarea = textareaRef.current;
 
@@ -143,14 +138,10 @@ function App() {
       textarea.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [message]);
 
-  // Monitor internet connection.
   useEffect(() => {
     const handleOffline = () => {
       setIsOnline(false);
-
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
+      abortControllerRef.current?.abort();
     };
 
     const handleOnline = () => {
@@ -167,6 +158,22 @@ function App() {
       abortControllerRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+
+    const handleEscape = (e) => {
+      if (e.key === "Escape") {
+        setIsMobileMenuOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isMobileMenuOpen]);
 
   const copyText = async (text) => {
     try {
@@ -261,13 +268,12 @@ function App() {
       return;
     }
 
-    // Sending a new message should resume auto-scroll.
     isNearBottomRef.current = true;
 
     setError("");
     setMessage("");
     setLoading(true);
-    setStatus("Connecting to NEXUS...");
+    setStatus("Connecting to DISCENZA...");
 
     if (!isRetry) {
       setFailedMessage(null);
@@ -309,7 +315,7 @@ function App() {
       });
 
       if (!response.ok) {
-        let errorMessage = "Unable to connect to NEXUS.";
+        let errorMessage = "Unable to connect to DISCENZA.";
 
         try {
           const data = await response.json();
@@ -361,7 +367,7 @@ function App() {
         }
 
         if (data.type === "error") {
-          throw new Error(data.message || "NEXUS request failed.");
+          throw new Error(data.message || "DISCENZA request failed.");
         }
 
         if (data.type === "done") {
@@ -419,7 +425,6 @@ function App() {
       setError(errorMessage);
       setFailedMessage(userText);
 
-      // Remove only the incomplete assistant response.
       setMessages((prev) => {
         const updated = [...prev];
 
@@ -443,6 +448,8 @@ function App() {
 
   const newChat = async () => {
     if (loading) return;
+
+    setIsMobileMenuOpen(false);
 
     try {
       await axios.delete(`${API_URL}/api/chat/${sessionId}`);
@@ -484,14 +491,36 @@ function App() {
   };
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={`app ${isMobileMenuOpen ? "mobile-menu-open" : ""}`}>
+      {isMobileMenuOpen && (
+        <button
+          type="button"
+          className="mobile-sidebar-overlay"
+          aria-label="Close navigation menu"
+          onClick={() => setIsMobileMenuOpen(false)}
+        />
+      )}
+
+      <aside className={`sidebar ${isMobileMenuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-icon">N</div>
+          <div className="brand-icon">
+            <span>D</span>
+            <i />
+          </div>
+
           <div>
-            <h2>NEXUS</h2>
+            <h2>DISCENZA</h2>
             <span>AI AGENT</span>
           </div>
+
+          <button
+            type="button"
+            className="sidebar-close"
+            aria-label="Close menu"
+            onClick={() => setIsMobileMenuOpen(false)}
+          >
+            ×
+          </button>
         </div>
 
         <button
@@ -504,14 +533,28 @@ function App() {
 
         <div className="sidebar-bottom">
           <span className="online-dot"></span>
-          NEXUS is ready
+          DISCENZA is ready
         </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
+          <div className="mobile-header-actions">
+            <button
+              type="button"
+              className="mobile-menu-button"
+              aria-label="Open navigation menu"
+              aria-expanded={isMobileMenuOpen}
+              onClick={() => setIsMobileMenuOpen(true)}
+            >
+              <span />
+              <span />
+              <span />
+            </button>
+          </div>
+
           <div>
-            <h3>Personal AI Assistant</h3>
+            <h3>DISCENZA Workspace</h3>
             <p>General Assistant · Developer Assistant · Smart Tools</p>
           </div>
 
@@ -540,9 +583,39 @@ function App() {
 
             {messages.length === 0 && (
               <div className="welcome">
-                <div className="welcome-icon">✦</div>
-                <h1>Welcome to NEXUS</h1>
-                <p>Your intelligent AI assistant. What can I help you with?</p>
+                <div className="discovery-portal" aria-hidden="true">
+                  <div className="portal-aura" />
+                  <div className="portal-orbit portal-orbit-one" />
+                  <div className="portal-orbit portal-orbit-two" />
+                  <div className="portal-ring portal-ring-back" />
+
+                  <div className="portal-core">
+                    <div className="portal-core-inner">
+                      <span className="portal-symbol">✦</span>
+                    </div>
+                  </div>
+
+                  <span className="portal-particle particle-one" />
+                  <span className="portal-particle particle-two" />
+                  <span className="portal-particle particle-three" />
+                  <span className="portal-particle particle-four" />
+
+                  <div className="portal-ring portal-ring-front" />
+                </div>
+
+                <div className="welcome-eyebrow">
+                  <span />
+                  YOUR AI DISCOVERY SPACE
+                </div>
+
+                <h1>
+                  Think Beyond. <span>Discover More.</span>
+                </h1>
+
+                <p>
+                  Your intelligent companion for ideas, knowledge and
+                  possibilities.
+                </p>
 
                 <div className="suggestions">
                   {[
@@ -566,12 +639,12 @@ function App() {
             {messages.map((msg, index) => (
               <article className={`message ${msg.role}`} key={index}>
                 <div className="avatar">
-                  {msg.role === "user" ? "U" : "N"}
+                  {msg.role === "user" ? "U" : "D"}
                 </div>
 
                 <div className="message-content">
                   <div className="message-label">
-                    {msg.role === "user" ? "You" : "NEXUS"}
+                    {msg.role === "user" ? "You" : "DISCENZA"}
                   </div>
 
                   <div className="markdown">
@@ -627,7 +700,7 @@ function App() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={isOnline ? "Message NEXUS..." : "You are offline..."}
+              placeholder={isOnline ? "Message DISCENZA..." : "You are offline..."}
               rows={1}
               disabled={loading || !isOnline}
             />
@@ -641,7 +714,7 @@ function App() {
           </form>
 
           <p className="input-note">
-            NEXUS can make mistakes. Verify important information.
+            DISCENZA can make mistakes. Verify important information.
           </p>
         </section>
       </main>

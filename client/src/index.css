@@ -1,13 +1,41 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 
 :root {
-  font-family: 'Inter', sans-serif;
-  color: #e5e7eb;
-  background: #080d18;
+  font-family: 'DM Sans', sans-serif;
+  color: #e8eaf6;
+  background: #070914;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  --bg-primary: #070914;
+  --bg-secondary: #0b1020;
+  --bg-card: rgba(17, 23, 43, 0.72);
+  --bg-glass: rgba(18, 25, 47, 0.68);
+
+  --text-primary: #f1f3ff;
+  --text-secondary: #a0a8c2;
+  --text-muted: #69738f;
+
+  --accent-blue: #5685ff;
+  --accent-violet: #9b6dff;
+  --accent-cyan: #55d6ff;
+
+  --gradient-primary: linear-gradient(120deg, #5685ff, #9465ff);
+  --gradient-glow: linear-gradient(120deg, #5685ff, #a16bff, #55d6ff);
+
+  --border-color: rgba(137, 157, 220, 0.14);
+  --border-highlight: rgba(120, 151, 255, 0.35);
+
+  --shadow-glow: 0 0 35px rgba(86, 133, 255, 0.16);
+  --glass-blur: 18px;
+
+  --font-heading: 'Space Grotesk', sans-serif;
+  --font-body: 'DM Sans', sans-serif;
+
+  font-optical-sizing: auto;
 }
 
 * {
@@ -25,10 +53,14 @@ body,
 body {
   min-width: 320px;
   overflow: hidden;
+  font-family: var(--font-body);
+  color: var(--text-primary);
+  background: var(--bg-primary);
 }
 
 button,
-textarea {
+textarea,
+input {
   font: inherit;
 }
 
@@ -38,4 +70,62 @@ button {
 
 button:disabled {
   cursor: not-allowed;
+}
+
+::selection {
+  color: #ffffff;
+  background: rgba(112, 117, 255, 0.45);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 3px;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gradient-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
