@@ -1,4 +1,3 @@
-
 import {
   useState,
   useEffect,
@@ -44,7 +43,6 @@ SyntaxHighlighter.registerLanguage("sql", sql);
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const REQUEST_TIMEOUT = 60000;
-const SCROLL_THRESHOLD = 100;
 
 function createSessionId() {
   return crypto.randomUUID();
@@ -67,6 +65,15 @@ function getSavedSession() {
   return localStorage.getItem("nexus-session") || createSessionId();
 }
 
+function normalizeMessages(messages = []) {
+  if (!Array.isArray(messages)) return [];
+
+  return messages.map((msg) => ({
+    role: msg.role === "model" ? "assistant" : msg.role,
+    text: msg.text ?? msg.content ?? "",
+  }));
+}
+
 function App() {
   const [sessionId, setSessionId] = useState(getSavedSession);
   const [message, setMessage] = useState("");
@@ -78,10 +85,148 @@ function App() {
   const [failedMessage, setFailedMessage] = useState(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
+  const [chatHistory, setChatHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [deletingChatId, setDeletingChatId] = useState(null);
+
   const messagesContainerRef = useRef(null);
-  const isNearBottomRef = useRef(true);
+  const particleCanvasRef = useRef(null);
   const textareaRef = useRef(null);
   const abortControllerRef = useRef(null);
+
+
+  useEffect(() => {
+    const canvas = particleCanvasRef.current;
+    if (!canvas) return;
+
+    const context = canvas.getContext("2d", { alpha: true });
+    if (!context) return;
+
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const particles = [];
+    let animationFrameId = null;
+    let width = 0;
+    let height = 0;
+    let pixelRatio = 1;
+    let isPageVisible = !document.hidden;
+
+    const colors = [[105, 151, 255], [133, 112, 255], [92, 205, 255]];
+    const random = (min, max) => Math.random() * (max - min) + min;
+
+    const createParticle = () => ({
+      x: random(0, width),
+      y: random(0, height),
+      vx: random(-0.22, 0.22),
+      vy: random(-0.18, 0.18),
+      radius: random(0.8, 1.8),
+      alpha: random(0.35, 0.85),
+      color: colors[Math.floor(Math.random() * colors.length)],
+      turn: random(0, Math.PI * 2),
+      turnSpeed: random(0.002, 0.009),
+    });
+
+    const drawFrame = (moveParticles = true) => {
+      context.clearRect(0, 0, width, height);
+
+      particles.forEach((particle) => {
+        if (moveParticles && !motionQuery.matches) {
+          particle.turn += random(-particle.turnSpeed, particle.turnSpeed);
+          particle.vx += Math.cos(particle.turn) * 0.0018;
+          particle.vy += Math.sin(particle.turn) * 0.0018;
+          particle.vx = Math.max(-0.32, Math.min(0.32, particle.vx));
+          particle.vy = Math.max(-0.32, Math.min(0.32, particle.vy));
+          particle.x += particle.vx;
+          particle.y += particle.vy;
+          if (particle.x < -10) particle.x = width + 10;
+          if (particle.x > width + 10) particle.x = -10;
+          if (particle.y < -10) particle.y = height + 10;
+          if (particle.y > height + 10) particle.y = -10;
+        }
+      });
+
+      for (let first = 0; first < particles.length; first += 1) {
+        const particle = particles[first];
+        for (let second = first + 1; second < particles.length; second += 1) {
+          const other = particles[second];
+          const dx = particle.x - other.x;
+          const dy = particle.y - other.y;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          if (distance < 115) {
+            const opacity = (1 - distance / 115) * 0.13;
+            context.beginPath();
+            context.moveTo(particle.x, particle.y);
+            context.lineTo(other.x, other.y);
+            context.strokeStyle = `rgba(126, 151, 255, ${opacity})`;
+            context.lineWidth = 0.7;
+            context.stroke();
+          }
+        }
+
+        const [red, green, blue] = particle.color;
+        const glow = context.createRadialGradient(particle.x, particle.y, 0, particle.x, particle.y, particle.radius * 5);
+        glow.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${particle.alpha})`);
+        glow.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
+        context.beginPath();
+        context.fillStyle = glow;
+        context.arc(particle.x, particle.y, particle.radius * 5, 0, Math.PI * 2);
+        context.fill();
+        context.beginPath();
+        context.fillStyle = `rgba(${red}, ${green}, ${blue}, ${particle.alpha})`;
+        context.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
+        context.fill();
+      }
+    };
+
+    const resizeCanvas = () => {
+      const bounds = canvas.getBoundingClientRect();
+      width = Math.max(1, bounds.width);
+      height = Math.max(1, bounds.height);
+      pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.round(width * pixelRatio);
+      canvas.height = Math.round(height * pixelRatio);
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+      const isMobile = window.matchMedia("(max-width: 700px)").matches;
+      const areaCount = Math.round((width * height) / 22000);
+      const count = Math.min(isMobile ? 32 : 68, Math.max(isMobile ? 18 : 30, areaCount));
+      particles.length = 0;
+      for (let index = 0; index < count; index += 1) particles.push(createParticle());
+      drawFrame(false);
+    };
+
+    const animate = () => {
+      if (!isPageVisible) return;
+      drawFrame(!motionQuery.matches);
+      if (!motionQuery.matches) animationFrameId = window.requestAnimationFrame(animate);
+    };
+
+    const startAnimation = () => {
+      if (animationFrameId !== null) window.cancelAnimationFrame(animationFrameId);
+      animationFrameId = null;
+      if (!isPageVisible) return;
+      if (motionQuery.matches) drawFrame(false);
+      else animationFrameId = window.requestAnimationFrame(animate);
+    };
+
+    const handleVisibilityChange = () => {
+      isPageVisible = !document.hidden;
+      startAnimation();
+    };
+
+    resizeCanvas();
+    startAnimation();
+    window.addEventListener("resize", resizeCanvas);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    motionQuery.addEventListener?.("change", startAnimation);
+
+    return () => {
+      if (animationFrameId !== null) window.cancelAnimationFrame(animationFrameId);
+      window.removeEventListener("resize", resizeCanvas);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      motionQuery.removeEventListener?.("change", startAnimation);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("nexus-session", sessionId);
@@ -90,31 +235,6 @@ function App() {
   useEffect(() => {
     localStorage.setItem("nexus-messages", JSON.stringify(messages));
   }, [messages]);
-
-  useEffect(() => {
-    const container = messagesContainerRef.current;
-
-    if (!container || !isNearBottomRef.current) return;
-
-    container.scrollTo({
-      top: container.scrollHeight,
-      behavior: loading ? "auto" : "smooth",
-    });
-  }, [messages, loading]);
-
-  const handleMessagesScroll = () => {
-    const container = messagesContainerRef.current;
-
-    if (!container) return;
-
-    const distanceFromBottom =
-      container.scrollHeight -
-      container.scrollTop -
-      container.clientHeight;
-
-    isNearBottomRef.current =
-      distanceFromBottom <= SCROLL_THRESHOLD;
-  };
 
   useEffect(() => {
     if (!loading) {
@@ -174,6 +294,53 @@ function App() {
       window.removeEventListener("keydown", handleEscape);
     };
   }, [isMobileMenuOpen]);
+
+  const fetchChatHistory = async () => {
+    try {
+      setHistoryError("");
+
+      const response = await axios.get(`${API_URL}/api/chats`);
+
+      if (response.data.success) {
+        setChatHistory(response.data.chats || []);
+      }
+    } catch (err) {
+      console.error("Fetch chat history failed:", err);
+      setHistoryError("Unable to load chat history.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchChatHistory();
+  }, []);
+
+  useEffect(() => {
+    const restoreCurrentChat = async () => {
+      if (messages.length > 0) return;
+
+      try {
+        const response = await axios.get(
+          `${API_URL}/api/chats/${sessionId}`
+        );
+
+        if (response.data.success) {
+          const loadedMessages = normalizeMessages(
+            response.data.chat.messages || []
+          );
+
+          setMessages(loadedMessages);
+        }
+      } catch (err) {
+        if (err.response?.status !== 404) {
+          console.error("Restore conversation failed:", err);
+        }
+      }
+    };
+
+    restoreCurrentChat();
+  }, [sessionId]);
 
   const copyText = async (text) => {
     try {
@@ -267,8 +434,6 @@ function App() {
       setError("You are offline. Please check your internet connection.");
       return;
     }
-
-    isNearBottomRef.current = true;
 
     setError("");
     setMessage("");
@@ -408,6 +573,8 @@ function App() {
           loading: false,
         }))
       );
+
+      fetchChatHistory();
     } catch (err) {
       let errorMessage;
 
@@ -446,16 +613,10 @@ function App() {
     }
   };
 
-  const newChat = async () => {
+  const newChat = () => {
     if (loading) return;
 
     setIsMobileMenuOpen(false);
-
-    try {
-      await axios.delete(`${API_URL}/api/chat/${sessionId}`);
-    } catch (err) {
-      console.error("Clear conversation failed:", err);
-    }
 
     const newId = createSessionId();
 
@@ -465,9 +626,91 @@ function App() {
     setMessages([]);
     localStorage.removeItem("nexus-messages");
 
-    isNearBottomRef.current = true;
     setFailedMessage(null);
     setError("");
+    setMessage("");
+  };
+
+  const openChat = async (chatId) => {
+    if (loading || chatId === sessionId) {
+      setIsMobileMenuOpen(false);
+      return;
+    }
+
+    try {
+      setError("");
+      setHistoryError("");
+
+      const response = await axios.get(
+        `${API_URL}/api/chats/${chatId}`
+      );
+
+      if (!response.data.success) {
+        throw new Error("Unable to open this conversation.");
+      }
+
+      const chat = response.data.chat;
+      const loadedMessages = normalizeMessages(chat.messages || []);
+
+      setSessionId(chat.sessionId);
+      setMessages(loadedMessages);
+
+      localStorage.setItem("nexus-session", chat.sessionId);
+      localStorage.setItem(
+        "nexus-messages",
+        JSON.stringify(loadedMessages)
+      );
+
+      setFailedMessage(null);
+      setMessage("");
+      setIsMobileMenuOpen(false);
+    } catch (err) {
+      console.error("Open chat failed:", err);
+      setHistoryError(
+        err.response?.status === 404
+          ? "This conversation is no longer available."
+          : "Unable to open this conversation."
+      );
+    }
+  };
+
+  const deleteChat = async (chatId) => {
+    if (loading || deletingChatId) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this conversation?"
+    );
+
+    if (!confirmed) return;
+
+    setDeletingChatId(chatId);
+    setHistoryError("");
+
+    try {
+      await axios.delete(`${API_URL}/api/chats/${chatId}`);
+
+      setChatHistory((prev) =>
+        prev.filter((chat) => chat.sessionId !== chatId)
+      );
+
+      if (chatId === sessionId) {
+        const newId = createSessionId();
+
+        setSessionId(newId);
+        setMessages([]);
+        localStorage.setItem("nexus-session", newId);
+        localStorage.removeItem("nexus-messages");
+
+        setFailedMessage(null);
+        setError("");
+        setMessage("");
+      }
+    } catch (err) {
+      console.error("Delete chat failed:", err);
+      setHistoryError("Unable to delete this conversation.");
+    } finally {
+      setDeletingChatId(null);
+    }
   };
 
   const retryLastMessage = () => {
@@ -492,6 +735,7 @@ function App() {
 
   return (
     <div className={`app ${isMobileMenuOpen ? "mobile-menu-open" : ""}`}>
+      <canvas ref={particleCanvasRef} className="particle-canvas" aria-hidden="true" />
       {isMobileMenuOpen && (
         <button
           type="button"
@@ -531,6 +775,68 @@ function App() {
           + New Chat
         </button>
 
+        <div className="chat-history">
+          <div className="history-heading">
+            <span>RECENT CHATS</span>
+
+            <button
+              type="button"
+              className="history-refresh"
+              onClick={fetchChatHistory}
+              disabled={historyLoading}
+              aria-label="Refresh chat history"
+              title="Refresh history"
+            >
+              ↻
+            </button>
+          </div>
+
+          {historyLoading && (
+            <p className="history-message">Loading chats...</p>
+          )}
+
+          {!historyLoading && chatHistory.length === 0 && (
+            <p className="history-message">No previous chats yet.</p>
+          )}
+
+          {historyError && (
+            <p className="history-error">{historyError}</p>
+          )}
+
+          <div className="history-list">
+            {chatHistory.map((chat) => (
+              <div
+                className={`history-item ${
+                  chat.sessionId === sessionId ? "history-item-active" : ""
+                }`}
+                key={chat.sessionId}
+              >
+                <button
+                  type="button"
+                  className="history-open"
+                  onClick={() => openChat(chat.sessionId)}
+                  disabled={loading || deletingChatId === chat.sessionId}
+                  title={chat.title}
+                >
+                  <span className="history-chat-icon">◷</span>
+                  <span className="history-title">{chat.title}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="history-delete"
+                  onClick={() => deleteChat(chat.sessionId)}
+                  disabled={loading || deletingChatId === chat.sessionId}
+                  aria-label={`Delete ${chat.title}`}
+                  title="Delete chat"
+                >
+                  {deletingChatId === chat.sessionId ? "…" : "×"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div className="sidebar-bottom">
           <span className="online-dot"></span>
           DISCENZA is ready
@@ -568,11 +874,7 @@ function App() {
         </header>
 
         <section className="chat-area">
-          <div
-            className="messages"
-            ref={messagesContainerRef}
-            onScroll={handleMessagesScroll}
-          >
+          <div className="messages" ref={messagesContainerRef}>
             {!isOnline && (
               <div className="error-box">
                 <span>

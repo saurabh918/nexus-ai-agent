@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
@@ -9,6 +8,8 @@ import {
   getConversation,
   saveConversation,
   clearConversation,
+  getAllConversations,
+  getConversationDetails,
 } from "./memory/conversationStore.js";
 
 import {
@@ -34,6 +35,26 @@ const isValidSessionId = (sessionId) => {
   );
 };
 
+function formatConversation(history) {
+  if (!Array.isArray(history)) {
+    return [];
+  }
+
+  return history
+    .filter(
+      (content) =>
+        (content.role === "user" || content.role === "model") &&
+        content.parts?.some((part) => typeof part.text === "string")
+    )
+    .map((content) => ({
+      role: content.role === "model" ? "assistant" : "user",
+      content: content.parts
+        .filter((part) => typeof part.text === "string")
+        .map((part) => part.text)
+        .join("\n"),
+    }));
+}
+
 app.use(
   cors({
     origin: allowedOrigins,
@@ -46,6 +67,75 @@ app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
     message: "NEXUS AI Agent is Running!",
+  });
+});
+
+// Get all saved chats
+app.get("/api/chats", (req, res) => {
+  res.status(200).json({
+    success: true,
+    chats: getAllConversations(),
+  });
+});
+
+// Get a specific chat
+app.get("/api/chats/:sessionId", (req, res) => {
+  const { sessionId } = req.params;
+
+  if (!isValidSessionId(sessionId)) {
+    return res.status(400).json({
+      success: false,
+      message: "Valid UUID sessionId is required.",
+    });
+  }
+
+  const chat = getConversationDetails(sessionId);
+
+  if (!chat) {
+    return res.status(404).json({
+      success: false,
+      message: "Chat not found.",
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    chat: {
+      sessionId: chat.sessionId,
+      title: chat.title,
+      createdAt: chat.createdAt,
+      updatedAt: chat.updatedAt,
+      messages: formatConversation(chat.history),
+    },
+  });
+});
+
+// Delete a specific chat
+app.delete("/api/chats/:sessionId", (req, res) => {
+  const { sessionId } = req.params;
+
+  if (!isValidSessionId(sessionId)) {
+    return res.status(400).json({
+      success: false,
+      message: "Valid UUID sessionId is required.",
+    });
+  }
+
+  const chat = getConversationDetails(sessionId);
+
+  if (!chat) {
+    return res.status(404).json({
+      success: false,
+      message: "Chat not found.",
+    });
+  }
+
+  clearConversation(sessionId);
+  clearUserMemory(sessionId);
+
+  res.status(200).json({
+    success: true,
+    message: "Chat deleted successfully.",
   });
 });
 
@@ -138,6 +228,7 @@ app.post("/api/chat", async (req, res) => {
   }
 });
 
+// Existing New Chat endpoint
 app.delete("/api/chat/:sessionId", (req, res) => {
   const { sessionId } = req.params;
 
