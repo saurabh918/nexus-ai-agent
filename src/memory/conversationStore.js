@@ -1,4 +1,5 @@
-const conversations = new Map();
+
+import pool from "../config/db.js";
 
 const MAX_CONVERSATION_TURNS = 10;
 const MAX_STORED_CHATS = 50;
@@ -57,67 +58,140 @@ function createTitle(history) {
   return text;
 }
 
-function removeOldestChats() {
-  if (conversations.size <= MAX_STORED_CHATS) {
-    return;
-  }
+function formatTimestamp(timestamp) {
+  return new Date(timestamp).getTime();
+}
 
-  const sortedChats = [...conversations.entries()].sort(
-    (a, b) => a[1].updatedAt - b[1].updatedAt
+export async function getConversation(sessionId) {
+  const result = await pool.query(
+    `SELECT role, parts
+     FROM messages
+     WHERE session_id = $1
+     ORDER BY id ASC`,
+    [sessionId]
   );
 
-  const chatsToRemove = conversations.size - MAX_STORED_CHATS;
+  return result.rows.map((row) => ({
+    role: row.role,
+    parts: row.parts,
+  }));
+}
 
-  for (let i = 0; i < chatsToRemove; i++) {
-    conversations.delete(sortedChats[i][0]);
+export async function saveConversation(sessionId, history) {
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const trimmedHistory = trimHistory(history);
+    const title = createTitle(history);
+
+    await client.query(
+      `INSERT INTO conversations (
+         session_id,
+         title,
+         created_at,
+         updated_at
+       )
+       VALUES ($1, $2, NOW(), NOW())
+       ON CONFLICT (session_id)
+       DO UPDATE SET
+         title = CASE
+           WHEN conversations.title = 'New Chat'
+           THEN EXCLUDED.title
+           ELSE conversations.title
+         END,
+         updated_at = NOW()`,
+      [sessionId, title]
+    );
+
+    await client.query(
+      "DELETE FROM messages WHERE session_id = $1",
+      [sessionId]
+    );
+
+    for (const content of trimmedHistory) {
+      await client.query(
+        `INSERT INTO messages (session_id, role, parts)
+         VALUES ($1, $2, $3::jsonb)`,
+        [
+          sessionId,
+          content.role,
+          JSON.stringify(content.parts || []),
+        ]
+      );
+    }
+
+    await client.query(
+      `DELETE FROM conversations
+       WHERE session_id IN (
+         SELECT session_id
+         FROM conversations
+         ORDER BY updated_at DESC
+         OFFSET $1
+       )`,
+      [MAX_STORED_CHATS]
+    );
+
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
-export function getConversation(sessionId) {
-  return conversations.get(sessionId)?.history || [];
+export async function getAllConversations() {
+  const result = await pool.query(
+    `SELECT
+       session_id,
+       title,
+       created_at,
+       updated_at
+     FROM conversations
+     ORDER BY updated_at DESC`
+  );
+
+  return result.rows.map((chat) => ({
+    sessionId: chat.session_id,
+    title: chat.title,
+    createdAt: formatTimestamp(chat.created_at),
+    updatedAt: formatTimestamp(chat.updated_at),
+  }));
 }
 
-export function saveConversation(sessionId, history) {
-  const existingChat = conversations.get(sessionId);
-  const now = Date.now();
+export async function getConversationDetails(sessionId) {
+  const result = await pool.query(
+    `SELECT
+       session_id,
+       title,
+       created_at,
+       updated_at
+     FROM conversations
+     WHERE session_id = $1`,
+    [sessionId]
+  );
 
-  conversations.set(sessionId, {
-    history: trimHistory(history),
-    title: existingChat?.title || createTitle(history),
-    createdAt: existingChat?.createdAt || now,
-    updatedAt: now,
-  });
-
-  removeOldestChats();
-}
-
-export function getAllConversations() {
-  return [...conversations.entries()]
-    .map(([sessionId, chat]) => ({
-      sessionId,
-      title: chat.title,
-      createdAt: chat.createdAt,
-      updatedAt: chat.updatedAt,
-    }))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-export function getConversationDetails(sessionId) {
-  const chat = conversations.get(sessionId);
-
-  if (!chat) {
+  if (result.rows.length === 0) {
     return null;
   }
 
+  const chat = result.rows[0];
+  const history = await getConversation(sessionId);
+
   return {
-    sessionId,
+    sessionId: chat.session_id,
     title: chat.title,
-    history: chat.history,
-    createdAt: chat.createdAt,
-    updatedAt: chat.updatedAt,
+    history,
+    createdAt: formatTimestamp(chat.created_at),
+    updatedAt: formatTimestamp(chat.updated_at),
   };
 }
 
-export function clearConversation(sessionId) {
-  conversations.delete(sessionId);
+export async function clearConversation(sessionId) {
+  await pool.query(
+    "DELETE FROM conversations WHERE session_id = $1",
+    [sessionId]
+  );
 }

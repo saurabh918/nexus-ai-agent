@@ -1,8 +1,11 @@
+
 import "dotenv/config";
 import cors from "cors";
 import express from "express";
 
 import { runAgent } from "./agents/orchestrator.js";
+
+import pool from "./config/db.js";
 
 import {
   getConversation,
@@ -13,7 +16,6 @@ import {
 } from "./memory/conversationStore.js";
 
 import {
-  getUserMemory,
   updateUserMemory,
   clearUserMemory,
 } from "./memory/userMemory.js";
@@ -66,77 +68,111 @@ app.use(express.json({ limit: "1mb" }));
 app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
-    message: "NEXUS AI Agent is Running!",
+    message: "DISCENZA AI Agent is Running!",
   });
+});
+
+// Database health check
+app.get("/api/health/db", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT NOW() AS current_time");
+
+    res.status(200).json({
+      success: true,
+      database: "connected",
+      currentTime: result.rows[0].current_time,
+    });
+  } catch (error) {
+    console.error("Database Health Check Error:", error);
+
+    res.status(500).json({
+      success: false,
+      database: "disconnected",
+      message: "Database connection failed.",
+    });
+  }
 });
 
 // Get all saved chats
-app.get("/api/chats", (req, res) => {
-  res.status(200).json({
-    success: true,
-    chats: getAllConversations(),
-  });
+app.get("/api/chats", async (req, res, next) => {
+  try {
+    const chats = await getAllConversations();
+
+    res.status(200).json({
+      success: true,
+      chats,
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // Get a specific chat
-app.get("/api/chats/:sessionId", (req, res) => {
-  const { sessionId } = req.params;
+app.get("/api/chats/:sessionId", async (req, res, next) => {
+  try {
+    const { sessionId } = req.params;
 
-  if (!isValidSessionId(sessionId)) {
-    return res.status(400).json({
-      success: false,
-      message: "Valid UUID sessionId is required.",
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid UUID sessionId is required.",
+      });
+    }
+
+    const chat = await getConversationDetails(sessionId);
+
+    if (!chat) {
+      return res.status(404).json({
+        success: false,
+        message: "Chat not found.",
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      chat: {
+        sessionId: chat.sessionId,
+        title: chat.title,
+        createdAt: chat.createdAt,
+        updatedAt: chat.updatedAt,
+        messages: formatConversation(chat.history),
+      },
     });
+  } catch (error) {
+    next(error);
   }
-
-  const chat = getConversationDetails(sessionId);
-
-  if (!chat) {
-    return res.status(404).json({
-      success: false,
-      message: "Chat not found.",
-    });
-  }
-
-  res.status(200).json({
-    success: true,
-    chat: {
-      sessionId: chat.sessionId,
-      title: chat.title,
-      createdAt: chat.createdAt,
-      updatedAt: chat.updatedAt,
-      messages: formatConversation(chat.history),
-    },
-  });
 });
 
 // Delete a specific chat
-app.delete("/api/chats/:sessionId", (req, res) => {
-  const { sessionId } = req.params;
+app.delete("/api/chats/:sessionId", async (req, res, next) => {
+  try {
+    const { sessionId } = req.params;
 
-  if (!isValidSessionId(sessionId)) {
-    return res.status(400).json({
-      success: false,
-      message: "Valid UUID sessionId is required.",
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid UUID sessionId is required.",
+      });
+    }
+
+    const chat = await getConversationDetails(sessionId);
+
+    if (!chat) {
+      return res.status(404).json({
+        success: false,
+        message: "Chat not found.",
+      });
+    }
+
+    await clearConversation(sessionId);
+
+    res.status(200).json({
+      success: true,
+      message: "Chat deleted successfully.",
     });
+  } catch (error) {
+    next(error);
   }
-
-  const chat = getConversationDetails(sessionId);
-
-  if (!chat) {
-    return res.status(404).json({
-      success: false,
-      message: "Chat not found.",
-    });
-  }
-
-  clearConversation(sessionId);
-  clearUserMemory(sessionId);
-
-  res.status(200).json({
-    success: true,
-    message: "Chat deleted successfully.",
-  });
 });
 
 app.post("/api/chat", async (req, res) => {
@@ -185,9 +221,14 @@ app.post("/api/chat", async (req, res) => {
   try {
     const cleanMessage = message.trim();
 
-    const history = getConversation(sessionId);
+    sendEvent({
+      type: "status",
+      message: "Loading conversation...",
+    });
 
-    const userMemory = updateUserMemory(
+    const history = await getConversation(sessionId);
+
+    const userMemory = await updateUserMemory(
       sessionId,
       cleanMessage
     );
@@ -211,15 +252,18 @@ app.post("/api/chat", async (req, res) => {
     );
 
     if (!disconnected && !res.writableEnded) {
-      saveConversation(sessionId, result.history);
-      sendEvent({ type: "done" });
+      await saveConversation(sessionId, result.history);
+
+      sendEvent({
+        type: "done",
+      });
     }
   } catch (error) {
     console.error("Chat API Error:", error);
 
     sendEvent({
       type: "error",
-      message: "NEXUS could not complete your request. Please try again.",
+      message: "DISCENZA could not complete your request. Please try again.",
     });
   } finally {
     if (!res.writableEnded) {
@@ -229,25 +273,30 @@ app.post("/api/chat", async (req, res) => {
 });
 
 // Existing New Chat endpoint
-app.delete("/api/chat/:sessionId", (req, res) => {
-  const { sessionId } = req.params;
+app.delete("/api/chat/:sessionId", async (req, res, next) => {
+  try {
+    const { sessionId } = req.params;
 
-  if (!isValidSessionId(sessionId)) {
-    return res.status(400).json({
-      success: false,
-      message: "Valid UUID sessionId is required.",
+    if (!isValidSessionId(sessionId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid UUID sessionId is required.",
+      });
+    }
+
+    await clearConversation(sessionId);
+    await clearUserMemory(sessionId);
+
+    res.status(200).json({
+      success: true,
+      message: "Conversation and user memory cleared.",
     });
+  } catch (error) {
+    next(error);
   }
-
-  clearConversation(sessionId);
-  clearUserMemory(sessionId);
-
-  res.status(200).json({
-    success: true,
-    message: "Conversation and user memory cleared.",
-  });
 });
 
+// Global error handler
 app.use((error, req, res, next) => {
   console.error("Server Error:", error);
 
@@ -279,6 +328,24 @@ app.use((error, req, res, next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`NEXUS Server running on port ${PORT}`);
+const server = app.listen(PORT, () => {
+  console.log(`DISCENZA Server running on port ${PORT}`);
 });
+
+async function shutdown(signal) {
+  console.log(`${signal} received. Shutting down server...`);
+
+  server.close(async () => {
+    try {
+      await pool.end();
+      console.log("Database pool closed.");
+      process.exit(0);
+    } catch (error) {
+      console.error("Database shutdown error:", error);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

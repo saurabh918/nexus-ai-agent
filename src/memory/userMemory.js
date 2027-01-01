@@ -1,5 +1,5 @@
 
-const userMemories = new Map();
+import pool from "../config/db.js";
 
 const excludedNames = new Set([
   "working",
@@ -14,10 +14,10 @@ const excludedNames = new Set([
 
 const technologyPatterns = [
   { pattern: /\bnode\s*\.?\s*js\b/i, value: "Node.js" },
-  { pattern: /\breact\s*\.?\s*js\b/i, value: "React.js" },
-  { pattern: /\bnext\s*\.?\s*js\b/i, value: "Next.js" },
-  { pattern: /\bjavascript\b|\bjs\b/i, value: "JavaScript" },
-  { pattern: /\btypescript\b|\bts\b/i, value: "TypeScript" },
+  { pattern: /\breact(?:\s*\.?\s*js)?\b/i, value: "React.js" },
+  { pattern: /\bnext(?:\s*\.?\s*js)?\b/i, value: "Next.js" },
+  { pattern: /\bjavascript\b/i, value: "JavaScript" },
+  { pattern: /\btypescript\b/i, value: "TypeScript" },
   { pattern: /\bexpress\s*\.?\s*js\b/i, value: "Express.js" },
   { pattern: /\bmongodb\b/i, value: "MongoDB" },
   { pattern: /\bmysql\b/i, value: "MySQL" },
@@ -25,12 +25,21 @@ const technologyPatterns = [
   { pattern: /\bjava\b/i, value: "Java" },
 ];
 
-export function getUserMemory(sessionId) {
-  return userMemories.get(sessionId) || {};
+export async function getUserMemory(sessionId) {
+  const result = await pool.query(
+    `SELECT memory
+     FROM user_memories
+     WHERE session_id = $1`,
+    [sessionId]
+  );
+
+  return result.rows[0]?.memory || {};
 }
 
-export function updateUserMemory(sessionId, message) {
-  const memory = { ...getUserMemory(sessionId) };
+export async function updateUserMemory(sessionId, message) {
+  const memory = {
+    ...await getUserMemory(sessionId),
+  };
 
   const nameMatch = message.match(
     /\b(?:my name is|i am)\s+([a-z]{2,})\b/i
@@ -51,19 +60,64 @@ export function updateUserMemory(sessionId, message) {
     );
 
   if (hasTechnologyContext) {
-    for (const item of technologyPatterns) {
-      if (item.pattern.test(message)) {
-        memory.technology = item.value;
-        break;
-      }
-    }
+    const existingTechnologies = Array.isArray(memory.technology)
+      ? memory.technology
+      : memory.technology
+        ? [memory.technology]
+        : [];
+
+    const detectedTechnologies = technologyPatterns
+      .filter((item) => item.pattern.test(message))
+      .map((item) => item.value);
+
+    memory.technology = [
+      ...new Set([
+        ...existingTechnologies,
+        ...detectedTechnologies,
+      ]),
+    ];
   }
 
-  userMemories.set(sessionId, memory);
+  const client = await pool.connect();
 
-  return memory;
+  try {
+    await client.query("BEGIN");
+
+    await client.query(
+      `INSERT INTO conversations (session_id, title)
+       VALUES ($1, 'New Chat')
+       ON CONFLICT (session_id) DO NOTHING`,
+      [sessionId]
+    );
+
+    await client.query(
+      `INSERT INTO user_memories (
+         session_id,
+         memory,
+         updated_at
+       )
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (session_id)
+       DO UPDATE SET
+         memory = EXCLUDED.memory,
+         updated_at = NOW()`,
+      [sessionId, JSON.stringify(memory)]
+    );
+
+    await client.query("COMMIT");
+
+    return memory;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export function clearUserMemory(sessionId) {
-  userMemories.delete(sessionId);
+export async function clearUserMemory(sessionId) {
+  await pool.query(
+    "DELETE FROM user_memories WHERE session_id = $1",
+    [sessionId]
+  );
 }
